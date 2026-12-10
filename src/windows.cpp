@@ -17,7 +17,7 @@
 #include <vector>
 #include <limits>
 #include <string_view>
-namespace sysinfo_cpp {
+namespace te::sysinfo {
 namespace {
 struct Handle { HANDLE h=nullptr; explicit Handle(HANDLE v):h(v){} ~Handle(){if(h&&h!=INVALID_HANDLE_VALUE)CloseHandle(h);} explicit operator bool()const{return h&&h!=INVALID_HANDLE_VALUE;} Handle(const Handle&)=delete; };
 std::string utf(std::wstring_view w){if(w.empty())return {};int n=WideCharToMultiByte(CP_UTF8,0,w.data(),int(w.size()),nullptr,0,nullptr,nullptr);if(n<=0)return {};std::string s(n,'\0');WideCharToMultiByte(CP_UTF8,0,w.data(),int(w.size()),s.data(),n,nullptr,nullptr);return s;}

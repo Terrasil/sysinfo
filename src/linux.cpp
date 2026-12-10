@@ -17,7 +17,7 @@
 #include <pwd.h>
 #include <grp.h>
 #include <mutex>
-namespace sysinfo_cpp {
+namespace te::sysinfo {
 namespace fs=std::filesystem;
 namespace {
 using namespace std::string_view_literals;

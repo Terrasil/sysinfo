@@ -26,7 +26,7 @@
 #include <tuple>
 #include <mach/mach_time.h>
 #include <cstdlib>
-namespace sysinfo_cpp {
+namespace te::sysinfo {
 namespace {
 template<class T> opt<T> ctl(const char* name){T v{};size_t n=sizeof v;if(sysctlbyname(name,&v,&n,nullptr,0)==0&&n==sizeof v)return v;return {};}
 std::string str(const char* name){size_t n=0;if(sysctlbyname(name,nullptr,&n,nullptr,0)||!n)return {};std::string s(n,0);if(sysctlbyname(name,s.data(),&n,nullptr,0))return {};s.resize(n);while(!s.empty()&&!s.back())s.pop_back();return s;}

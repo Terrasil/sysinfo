@@ -1,4 +1,4 @@
-# sysinfo_cpp 0.1.0
+# sysinfo 0.2.0
 
 Native system-information library for C++20 and later, designed for selective, inexpensive telemetry in real-time applications. Static library; no third-party dependency, no shell commands, no background worker and no required elevation. Uses system libraries on Windows and macOS. Target desktop OSes: Linux, Windows 10+, macOS (SDK with kIOMainPortDefault). Linux has been built and tested; Windows and macOS implementations are experimental and have not been compiled or run in the development environment. The included CI workflow is provided but has not been run.
 
@@ -18,17 +18,17 @@ Embed in another project:
 set(SYSINFO_BUILD_TESTS OFF CACHE BOOL "" FORCE)
 set(SYSINFO_BUILD_EXAMPLES OFF CACHE BOOL "" FORCE)
 add_subdirectory(external/sysinfo)
-target_link_libraries(MyEngine PRIVATE sysinfo::sysinfo)
+target_link_libraries(MyEngine PRIVATE te::sysinfo)
 ```
 
-The header is `<sysinfo/sysinfo.hpp>` and the C++ namespace is `sysinfo_cpp` (avoids collisions with Linux's global `sysinfo()` function). The library requires C++20 so it is usable from C++23/C++26 projects without imposing experimental compiler features. You can set `CMAKE_CXX_STANDARD=26` in your own supported toolchain. Static linking does not eliminate OS system libraries or drivers.
+The header is `<sysinfo/sysinfo.hpp>` and the C++ namespace is `te::sysinfo` (avoids collisions with Linux's global `sysinfo()` function). The library requires C++20 so it is usable from C++23/C++26 projects without imposing experimental compiler features. You can set `CMAKE_CXX_STANDARD=26` in your own supported toolchain. Static linking does not eliminate OS system libraries or drivers.
 
 ## API
 
 ```cpp
 #include <sysinfo/sysinfo.hpp>
 #include <iostream>
-using namespace sysinfo_cpp;
+using namespace te::sysinfo;
 
 int main() {
     auto hardware = query({Part::os | Part::cpu_static | Part::gpu});
@@ -46,15 +46,15 @@ int main() {
 For one process:
 
 ```cpp
-sysinfo_cpp::Options options{sysinfo_cpp::Part::processes};
-options.only_pid = sysinfo_cpp::current_pid();
+te::sysinfo::Options options{te::sysinfo::Part::processes};
+options.only_pid = te::sysinfo::current_pid();
 options.process_paths = true;
-auto snapshot = sysinfo_cpp::query(options);
+auto snapshot = te::sysinfo::query(options);
 ```
 
-`query()` requests all modules by default and creates a fresh sampler. `Sampler::sample()` defaults to CPU and memory. `Part` flags can be combined with `|`. `implemented_parts()` describes which modules have backend code, not which individual fields are supported on the hardware. `Snapshot::refreshed` is the requested mask, not a success indicator. Each snapshot owns its contents; unrequested modules are empty. This version does not cache static information across snapshots automatically; retain a separate static snapshot. A Sampler owns the preceding counters and is not safe for concurrent calls on that same object. Use one per polling thread. Calls can throw on allocation failure. No promises of realtime deadlines: disks, NSS, drivers and OS APIs can block.
+`query()` requests all modules by default and creates a fresh sampler. `Sampler::sample()` defaults to CPU and memory. `Part` flags can be combined with `|`. `implemented_parts()` describes which modules have backend code, not which individual fields are supported on the hardware. `Snapshot::inventory.reports` reports the status of requested extended modules. `Snapshot::refreshed` is the requested mask, not a success indicator. Each snapshot owns its contents; unrequested modules are empty. This version does not cache static information across snapshots automatically; retain a separate static snapshot. A Sampler owns the preceding counters and is not safe for concurrent calls on that same object. Use one per polling thread. Calls can throw on allocation failure. No promises of realtime deadlines: disks, NSS, drivers and OS APIs can block.
 
-Numeric values use `std::optional` to distinguish unknown from zero. Empty strings/vectors indicate unavailable or empty results, not distinct error codes. Empty hardware collections can be genuine (e.g. no battery) or a failed/unsupported query. `implemented_parts` does not disambiguate permissions or transient failures. No privileged driver or vendor SDK is shipped. The library never terminates processes or changes system settings.
+Numeric values use `std::optional` to distinguish unknown from zero. Empty strings/vectors indicate unavailable or empty results, not distinct error codes. Empty hardware collections can be genuine (e.g. no battery) or a failed/unsupported query. `implemented_parts` does not disambiguate permissions or transient failures. Extended inventory reports distinguish unsupported backends from observed data and unavailable data; unavailable can mean an empty collection, access denial or a failed query. No privileged driver or vendor SDK is shipped. The library never terminates processes or changes system settings.
 
 ## Units and counters
 
@@ -86,13 +86,38 @@ Numeric values use `std::optional` to distinguish unknown from zero. Empty strin
 | GPU load, temperature, VRAM and power | compatible sysfs drivers only | inventory/VRAM capacity only | inventory only |
 | Temperature, fans, voltage, energy | hwmon | not implemented | not implemented |
 
-Not yet included: detailed RAM modules/SPD, SMBIOS raw tables, full CPUID feature/affinity topology across platforms, USB/PCI device inventory, services, open file/socket inventories, hardware performance counters, CPU package energy on Windows/macOS, vendor GPU telemetry (NVML/ADLX/Level Zero/Metal), BSD/Android/iOS. This is not a feature-complete replacement for the Rust sysinfo ecosystem. There is deliberately no fake support for fields without an implemented provider.
+## Extended inventory (0.2.0)
+
+```cpp
+using namespace te::sysinfo;
+auto data = query({Part::devices | Part::firmware | Part::displays});
+for (const auto& device : data.inventory.devices) {
+    // device.id, device.name, device.kind, device.properties
+}
+```
+
+| Module | Linux | Windows | macOS |
+|---|---|---|---|
+| Devices | PCI/USB/sysfs classes | SetupAPI present devices | IOKit selected classes |
+| Displays | DRM connectors, EDID base block and modes | desktop display modes | CoreGraphics current mode |
+| Firmware | DMI, EFI, Secure Boot, TPM best effort | SMBIOS, firmware type, Secure Boot registry | model/board/firmware properties |
+| RAM modules | SMBIOS when readable | SMBIOS | unsupported |
+| Energy | powercap energy, derived watts | unsupported | unsupported |
+| Services | systemd unit files, not runtime state | SCM service/driver enumeration and state | launchd plist inventory, not runtime state |
+| Software | dpkg/pacman | uninstall registry | selected application directories |
+| Connections | TCP/UDP IPv4/IPv6, current network namespace, inode but not PID | TCP/UDP IPv4/IPv6 with PID | unsupported |
+| Threads | procfs | Toolhelp, optional CPU time | libproc, optional state/name |
+| Physical storage | sysfs geometry, model, transport | physical drive geometry and descriptor, indices 0–127 | IOMedia |
+| Environment | locale/timezone/elevation, limited container hints | locale/timezone/elevation | locale/timezone/elevation |
+
+Windows and macOS code in this table is uncompiled and untested in this environment. Device classes overlap and may represent multiple interfaces of one device. Software/service lists are intentionally not exhaustive. Linux EDID parsing does not interpret CTA HDR extensions; the Windows and macOS display collectors do not populate raw EDID. Energy rates assume at most one counter wrap and stable domain identity between samples. No CPU/GPU vendor SDKs, privileged drivers, SMART/NVMe health, SPD timing, PMU, complete security, or BSD/mobile backends are included. Unsupported values are not fabricated. The library is not a complete hardware diagnostic suite.
+
 
 ## Performance design and verification
 
 Separate static information from frequently sampled metrics. Avoid WMI, external commands and per-frame discovery. Linux uses native procfs/sysfs data with buffered reads and `from_chars` for integers. Windows uses native APIs; macOS uses Mach/libproc/sysctl/IOKit. CPU rate history is a sorted vector, while PID and device history use hash maps. Snapshots still allocate dynamic strings/vectors; no claim of allocation-free or fastest-in-class performance. For a renderer, poll CPU+RAM outside the render thread, poll detailed data much less frequently, and publish the resulting snapshot via the application’s existing synchronization.
 
-`benchmark-linux.csv` is the measured result of `sysinfo_bench` in a Linux container (Debian 13, GCC 14.2, Release, 5 logical CPUs visible, about 18 processes, 2 network interfaces). The measured operation is sample creation, not destruction, and times are wall-clock medians/p95 in microseconds. The tight loop measures collection overhead, not meaningful CPU usage. Hardware and virtualization strongly affect the numbers. No comparison to Rust sysinfo or other libraries was performed. CTest passed under Release and ASan/UBSan on this Linux environment. CI tests are smoke/integration tests, not exhaustive hardware coverage.
+`benchmark-linux.csv` is the measured result of `sysinfo_bench` in a Linux container (Debian 13, GCC 14.2, Release, 5 logical CPUs visible, about 17 processes, 2 network interfaces). The measured operation is sample creation, not destruction, and times are wall-clock medians/p95 in microseconds. The tight loop measures collection overhead, not meaningful CPU usage. Hardware and virtualization strongly affect the numbers. No comparison to Rust sysinfo or other libraries was performed. CTest passed under Release and ASan/UBSan on this Linux environment. CI tests are smoke/integration tests with synthetic EDID/SMBIOS fixtures and 2,000 deterministic malformed-input parser exercises, not exhaustive hardware coverage.
 
 ## API references
 
